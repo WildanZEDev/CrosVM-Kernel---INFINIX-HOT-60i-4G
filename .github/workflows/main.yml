@@ -1,0 +1,343 @@
+
+name: Hot60i GZVM Universal ARM64 Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: "Linux kernel version"
+        required: true
+        default: "6.12.12"
+        type: string
+
+      build_threads:
+        description: "Build parallel jobs"
+        required: true
+        default: "4"
+        type: choice
+        options:
+          - "2"
+          - "4"
+          - "8"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ARM64 Guest Kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Build Dependencies
+        run: |
+          set -euo pipefail
+
+          sudo apt-get update
+
+          sudo apt-get install -y \
+            build-essential \
+            bc \
+            bison \
+            flex \
+            libssl-dev \
+            libelf-dev \
+            libncurses-dev \
+            gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu \
+            wget \
+            xz-utils \
+            tar \
+            cpio \
+            kmod \
+            rsync \
+            zstd
+
+      - name: Download Linux Kernel
+        env:
+          KERNEL_VERSION: ${{ inputs.kernel_version }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$KERNEL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid kernel version: $KERNEL_VERSION"
+            exit 1
+          fi
+
+          MAJOR="${KERNEL_VERSION%%.*}"
+
+          URL="https://cdn.kernel.org/pub/linux/kernel/v${MAJOR}.x/linux-${KERNEL_VERSION}.tar.xz"
+
+          echo "Downloading Linux ${KERNEL_VERSION}"
+
+          wget --tries=3 --timeout=30 "$URL" -O linux.tar.xz
+
+          tar -xf linux.tar.xz
+
+          mv "linux-${KERNEL_VERSION}" linux
+
+      - name: Configure Universal ARM64 Kernel
+        working-directory: linux
+        run: |
+          set -euo pipefail
+
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+
+          make defconfig
+
+          # General kernel configuration
+          ./scripts/config \
+            --set-str CONFIG_LOCALVERSION "-hot60i-gzvm-universal" \
+            --disable CONFIG_LOCALVERSION_AUTO \
+            --enable CONFIG_MODULES \
+            --enable CONFIG_MODULE_UNLOAD \
+            --enable CONFIG_SMP \
+            --set-val CONFIG_NR_CPUS 8 \
+            --enable CONFIG_PREEMPT \
+            --enable CONFIG_HZ_250 \
+            --enable CONFIG_BLK_DEV_INITRD \
+            --enable CONFIG_DEVTMPFS \
+            --enable CONFIG_DEVTMPFS_MOUNT \
+            --enable CONFIG_PROC_FS \
+            --enable CONFIG_SYSFS \
+            --enable CONFIG_TMPFS \
+            --enable CONFIG_TMPFS_POSIX_ACL \
+            --enable CONFIG_BINFMT_ELF \
+            --enable CONFIG_BINFMT_SCRIPT \
+            --enable CONFIG_FHANDLE \
+            --enable CONFIG_EPOLL \
+            --enable CONFIG_INOTIFY_USER \
+            --enable CONFIG_SIGNALFD \
+            --enable CONFIG_TIMERFD \
+            --enable CONFIG_EVENTFD \
+            --enable CONFIG_AIO \
+            --enable CONFIG_FUTEX \
+            --enable CONFIG_POSIX_MQUEUE \
+            --enable CONFIG_SECCOMP \
+            --enable CONFIG_SECCOMP_FILTER \
+            --enable CONFIG_KEYS \
+            --enable CONFIG_FANOTIFY \
+            --enable CONFIG_MEMFD_CREATE
+
+          # VirtIO transports and devices
+          ./scripts/config \
+            --enable CONFIG_VIRTIO \
+            --enable CONFIG_VIRTIO_MMIO \
+            --enable CONFIG_VIRTIO_PCI \
+            --enable CONFIG_PCI \
+            --enable CONFIG_PCI_HOST_GENERIC \
+            --enable CONFIG_VIRTIO_BLK \
+            --enable CONFIG_VIRTIO_NET \
+            --enable CONFIG_VIRTIO_CONSOLE \
+            --enable CONFIG_VIRTIO_BALLOON \
+            --enable CONFIG_VIRTIO_INPUT \
+            --enable CONFIG_VIRTIO_RNG \
+            --enable CONFIG_VIRTIO_SCSI \
+            --enable CONFIG_VIRTIO_FS \
+            --enable CONFIG_HW_RANDOM_VIRTIO
+
+          # 9P shared filesystem
+          ./scripts/config \
+            --enable CONFIG_NET_9P \
+            --enable CONFIG_NET_9P_VIRTIO \
+            --enable CONFIG_9P_FS \
+            --enable CONFIG_9P_FS_POSIX_ACL \
+            --enable CONFIG_FUSE_FS
+
+          # Filesystem support
+          ./scripts/config \
+            --enable CONFIG_EXT4_FS \
+            --enable CONFIG_EXT4_FS_POSIX_ACL \
+            --enable CONFIG_EXT4_FS_SECURITY \
+            --enable CONFIG_BTRFS_FS \
+            --enable CONFIG_F2FS_FS \
+            --enable CONFIG_XFS_FS \
+            --enable CONFIG_VFAT_FS \
+            --enable CONFIG_EXFAT_FS \
+            --enable CONFIG_OVERLAY_FS \
+            --enable CONFIG_SQUASHFS \
+            --enable CONFIG_EROFS_FS \
+            --enable CONFIG_ISO9660_FS \
+            --enable CONFIG_NFS_FS \
+            --enable CONFIG_NFS_V4 \
+            --enable CONFIG_CIFS \
+            --enable CONFIG_AUTOFS_FS \
+            --enable CONFIG_BLK_DEV_LOOP \
+            --enable CONFIG_BLK_DEV_DM
+
+          # Containers and namespaces
+          ./scripts/config \
+            --enable CONFIG_CGROUPS \
+            --enable CONFIG_CGROUP_CPUACCT \
+            --enable CONFIG_CGROUP_DEVICE \
+            --enable CONFIG_CGROUP_FREEZER \
+            --enable CONFIG_CGROUP_SCHED \
+            --enable CONFIG_CGROUP_PIDS \
+            --enable CONFIG_CGROUP_BPF \
+            --enable CONFIG_CPUSETS \
+            --enable CONFIG_MEMCG \
+            --enable CONFIG_BLK_CGROUP \
+            --enable CONFIG_NAMESPACES \
+            --enable CONFIG_USER_NS \
+            --enable CONFIG_PID_NS \
+            --enable CONFIG_NET_NS \
+            --enable CONFIG_IPC_NS \
+            --enable CONFIG_UTS_NS \
+            --enable CONFIG_VETH \
+            --enable CONFIG_BRIDGE \
+            --enable CONFIG_BRIDGE_NETFILTER
+
+          # Networking and firewall
+          ./scripts/config \
+            --enable CONFIG_INET \
+            --enable CONFIG_IPV6 \
+            --enable CONFIG_PACKET \
+            --enable CONFIG_UNIX \
+            --enable CONFIG_NETFILTER \
+            --enable CONFIG_NETFILTER_ADVANCED \
+            --enable CONFIG_NF_CONNTRACK \
+            --enable CONFIG_NF_NAT \
+            --enable CONFIG_NF_TABLES \
+            --enable CONFIG_NFT_NAT \
+            --enable CONFIG_NFT_MASQ \
+            --enable CONFIG_NFT_CT \
+            --enable CONFIG_NETFILTER_XTABLES \
+            --enable CONFIG_IP_NF_IPTABLES \
+            --enable CONFIG_IP_NF_FILTER \
+            --enable CONFIG_IP_NF_NAT \
+            --enable CONFIG_IP_NF_TARGET_MASQUERADE \
+            --enable CONFIG_IP6_NF_IPTABLES \
+            --enable CONFIG_TUN \
+            --enable CONFIG_WIREGUARD
+
+          # Serial consoles
+          ./scripts/config \
+            --enable CONFIG_SERIAL_8250 \
+            --enable CONFIG_SERIAL_8250_CONSOLE \
+            --enable CONFIG_SERIAL_AMBA_PL011 \
+            --enable CONFIG_SERIAL_AMBA_PL011_CONSOLE
+
+          # ARM64 cryptographic acceleration
+          ./scripts/config \
+            --enable CONFIG_ARM64_CRYPTO \
+            --enable CONFIG_CRYPTO_AES_ARM64_CE \
+            --enable CONFIG_CRYPTO_AES_ARM64_CE_BLK \
+            --enable CONFIG_CRYPTO_SHA2_ARM64_CE \
+            --enable CONFIG_CRYPTO_CRC32_ARM64_CE
+
+          # Resolve dependencies
+          make olddefconfig
+
+          # Verify essential built-in options
+          for option in \
+            VIRTIO \
+            VIRTIO_MMIO \
+            VIRTIO_BLK \
+            VIRTIO_NET \
+            VIRTIO_CONSOLE \
+            VIRTIO_RNG \
+            VIRTIO_BALLOON \
+            NET_9P \
+            NET_9P_VIRTIO \
+            9P_FS \
+            EXT4_FS \
+            DEVTMPFS \
+            DEVTMPFS_MOUNT; do
+
+            if ! grep -qx "CONFIG_${option}=y" .config; then
+              echo "ERROR: CONFIG_${option} is not built-in!"
+              exit 1
+            fi
+          done
+
+          # Verify optional VirtIO-FS if enabled
+          if grep -q '^CONFIG_VIRTIO_FS=y$' .config; then
+            echo "VirtIO-FS built-in: OK"
+          else
+            echo "VirtIO-FS unavailable or disabled by dependencies."
+          fi
+
+          cp .config ../hot60i-gzvm.config
+
+      - name: Compile ARM64 Kernel and Modules
+        working-directory: linux
+        env:
+          THREADS: ${{ inputs.build_threads }}
+        run: |
+          set -euo pipefail
+
+          echo "Building with ${THREADS} jobs"
+
+          make -j"$THREADS" \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            Image modules
+
+          mkdir -p ../output/modules
+
+          make ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            INSTALL_MOD_PATH="$PWD/../output/modules" \
+            modules_install
+
+          cp arch/arm64/boot/Image \
+            ../output/Image-hot60i-gzvm
+
+          cp .config \
+            ../output/hot60i-gzvm.config
+
+          KREL="$(make -s ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- kernelrelease)"
+
+          echo "$KREL" > ../output/kernelrelease.txt
+
+          # Verify build outputs
+          test -s ../output/Image-hot60i-gzvm
+          test -s ../output/hot60i-gzvm.config
+          test -d "../output/modules/lib/modules/$KREL"
+
+          # Package modules
+          tar -C ../output/modules \
+            -I 'zstd -T0 -19' \
+            -cf ../output/modules-hot60i-gzvm.tar.zst .
+
+          # Build information
+          {
+            echo "Kernel version: $KREL"
+            echo "Architecture: ARM64"
+            echo "Target: Infinix Hot 60i GZVM guest"
+            echo "Compiler: GCC AArch64"
+            echo "Configuration: Universal VirtIO"
+            echo "Shared filesystem: 9P"
+          } > ../output/build-info.txt
+
+          echo "Build outputs verified successfully."
+
+          ls -lh ../output/
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hot60i-gzvm-universal
+          path: output/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.kernel_version }}-hot60i-gzvm
+          name: Hot60i GZVM Universal Kernel ${{ inputs.kernel_version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            output/Image-hot60i-gzvm
+            output/hot60i-gzvm.config
+            output/modules-hot60i-gzvm.tar.zst
+            output/kernelrelease.txt
+            output/build-info.txt
