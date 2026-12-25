@@ -136,9 +136,9 @@ jobs:
             --enable CONFIG_VIRTIO_CONSOLE \
             --enable CONFIG_VIRTIO_BALLOON \
             --enable CONFIG_VIRTIO_INPUT \
-            --enable CONFIG_VIRTIO_RNG \
             --enable CONFIG_VIRTIO_SCSI \
             --enable CONFIG_VIRTIO_FS \
+            --enable CONFIG_HW_RANDOM \
             --enable CONFIG_HW_RANDOM_VIRTIO
 
           # 9P shared filesystem
@@ -233,15 +233,16 @@ jobs:
           # Resolve dependencies
           make olddefconfig
 
-          # Verify essential built-in options
+                    # Verify essential built-in options
           for option in \
             VIRTIO \
             VIRTIO_MMIO \
             VIRTIO_BLK \
             VIRTIO_NET \
             VIRTIO_CONSOLE \
-            VIRTIO_RNG \
             VIRTIO_BALLOON \
+            HW_RANDOM \
+            HW_RANDOM_VIRTIO \
             NET_9P \
             NET_9P_VIRTIO \
             9P_FS \
@@ -255,11 +256,11 @@ jobs:
             fi
           done
 
-          # Verify optional VirtIO-FS if enabled
-          if grep -q '^CONFIG_VIRTIO_FS=y$' .config; then
+          # Verify optional VirtIO-FS
+          if grep -qx 'CONFIG_VIRTIO_FS=y' .config; then
             echo "VirtIO-FS built-in: OK"
           else
-            echo "VirtIO-FS unavailable or disabled by dependencies."
+            echo "WARNING: VirtIO-FS unavailable or disabled by dependencies."
           fi
 
           cp .config ../hot60i-gzvm.config
